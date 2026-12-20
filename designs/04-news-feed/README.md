@@ -33,7 +33,7 @@ The follow graph, the push or pull choice, the merge and the rebuild are this de
 
 ## The code
 
-All in [feed_service.py](feed_service.py), 148 lines:
+All in [feed_service.py](feed_service.py), 149 lines:
 
 - [Lines 36 to 40](feed_service.py#L36-L40) put the two chapter folders on the import path and import them. If a chapter fixes a bug, this design gets the fix too.
 - [`post`](feed_service.py#L89-L99) appends to the author's list, which is always the only write the post needs. Then, unless the author is pulled, it queues one fan-out job per chunk of 100 followers, so many workers can share one big fan-out.
