@@ -24,7 +24,7 @@ A **CDN** (content delivery network) runs caches, called **edges**, in many citi
 
 All in [cdn.py](cdn.py):
 
-- [`normalized_key`](cdn.py#L55-L79): strip tracking parameters, sort the rest by name (a repeated parameter keeps its values in the order sent, since `?sort=price&sort=date` may be a different page), lowercase the scheme and host, drop a default port (`:443` on https, `:80` on http), and rebuild. Non-UTF-8 query bytes stay distinct: `?q=caf%E9` and `?q=caf%E8` can be different searches. The path keeps its case: `/A` and `/a` can be different pages. `raw_key` is the naive version, kept so the demo can compare them.
+- [`normalized_key`](cdn.py#L55-L79): strip tracking parameters, sort the rest by name (a repeated parameter keeps its values in the order sent, since `?sort=price&sort=date` may be a different page), lowercase the scheme and host, drop a default port (`:443` on https, `:80` on http), and rebuild. Non-UTF-8 query bytes stay distinct: `?q=caf%E9` and `?q=caf%E8` can be different searches. In the path, `%c3` and `%C3` are one spelling, but `%2F` stays encoded, because `/a%2Fb` and `/a/b` can be different pages. The path keeps its case: `/A` and `/a` can be different pages. `raw_key` is the naive version, kept so the demo can compare them.
 - [`Origin.fetch`](cdn.py#L92-L99): a matching `If-None-Match` gets a 304 and costs no body bytes ([line 97](cdn.py#L97)).
 - [`Edge.get`](cdn.py#L118-L136): the four outcomes in order: fresh HIT, STALE within the stale-while-revalidate window ([line 126](cdn.py#L126)), REVALIDATED (a 304) or MISS.
 - [`_refresh`](cdn.py#L138-L142): the conditional request ([line 140](cdn.py#L140)). Turn off `use_etags` and every refresh downloads the whole page again.
