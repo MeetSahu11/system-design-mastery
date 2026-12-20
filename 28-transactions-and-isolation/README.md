@@ -39,14 +39,14 @@ The last two rows explain the seat. Ada and Ben wrote different rows, so snapsho
 
 ## The code
 
-All in [transactions.py](transactions.py). It's longer than most chapters (223 lines), because it holds both the database and the harness that tries every order:
+All in [transactions.py](transactions.py). It's longer than most chapters (246 lines), because it holds both the database and the harness that tries every order:
 
 - [`Database`](transactions.py#L48-L76) keeps a list of versions per key. [`Database.read`](transactions.py#L59-L62) finds the newest version at or before a given commit, so reading an old snapshot never blocks anyone.
-- [`Transaction.put`](transactions.py#L100-L101) writes to a private buffer. That makes a rollback free: drop the buffer.
-- [`Transaction._see`](transactions.py#L103-L111) is where reads differ. Read uncommitted looks in other transactions' buffers ([line 109](transactions.py#L109)). Snapshot and serializable read as of the start ([line 111](transactions.py#L111)).
-- [`Transaction._must_refuse`](transactions.py#L123-L136) is the check at commit. A search is remembered as a question, not as a list of rows ([line 95](transactions.py#L95)). That's how it catches a row that didn't exist yet.
-- [`run`](transactions.py#L150-L198) steps transactions in an exact order. Each one is a Python generator, and every `yield` marks a moment when the other may run.
-- [`count_wrong`](transactions.py#L218-L233) needs no rule per bug. It runs the pair one after the other, both ways round, and calls any other result wrong.
+- [`Transaction.put`](transactions.py#L112-L114) writes to a private buffer. That makes a rollback free: drop the buffer.
+- [`Transaction._see`](transactions.py#L116-L124) is where reads differ. Read uncommitted looks in other transactions' buffers ([line 122](transactions.py#L122)). Snapshot and serializable read as of the start ([line 124](transactions.py#L124)).
+- [`Transaction._must_refuse`](transactions.py#L136-L149) is the check at commit. A search is remembered as a question, not as a list of rows ([line 107](transactions.py#L107)). That's how it catches a row that didn't exist yet.
+- [`run`](transactions.py#L163-L211) steps transactions in an exact order. Each one is a Python generator, and every `yield` marks a moment when the other may run.
+- [`count_wrong`](transactions.py#L231-L246) needs no rule per bug. It runs the pair one after the other, both ways round, and calls any other result wrong.
 
 ## Run it
 

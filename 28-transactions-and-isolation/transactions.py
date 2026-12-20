@@ -77,7 +77,7 @@ class Database:
 
 
 class Transaction:
-    """Start one with Database.begin. After commit or rollback, don't use it again."""
+    """Start one with Database.begin. A finished transaction cannot be reused."""
 
     def __init__(self, db: Database, level: Isolation) -> None:
         self.db, self.level = db, level
@@ -85,19 +85,32 @@ class Transaction:
         self._writes: dict[str, Any] = {}  # private until commit, so rollback just drops them
         self._read_keys: set[str] = set()
         self._scanned: list[str] = []
+        self._finished = False
+
+    def _require_open(self) -> None:
+        if self._finished:
+            raise RuntimeError("transaction has already finished; begin a new one")
+
+    def _close(self) -> None:
+        self._require_open()
+        self.db.active.remove(self)
+        self._finished = True
 
     def get(self, key: str) -> Any:
+        self._require_open()
         self._read_keys.add(key)
         return self._see(key)
 
     def scan(self, prefix: str) -> dict[str, Any]:
         """Every key that starts with `prefix`, like SELECT ... WHERE. Skips missing values."""
+        self._require_open()
         self._scanned.append(prefix)  # remember the question, not only the rows it returned
         keys = {key for txn in self.db.active for key in txn._writes} | set(self.db.keys())
         found = {key: self._see(key) for key in sorted(keys) if key.startswith(prefix)}
         return {key: value for key, value in found.items() if value is not None}
 
     def put(self, key: str, value: Any) -> None:
+        self._require_open()
         self._writes[key] = value
 
     def _see(self, key: str) -> Any:
@@ -111,14 +124,14 @@ class Transaction:
         return self.db.read(key, self.start if old else self.db.last_commit)
 
     def commit(self) -> None:
-        self.db.active.remove(self)
+        self._close()
         if self._must_refuse():
             raise Conflict("data this transaction used has changed since it began; run it again")
         if self._writes:
             self.db.save(self._writes)
 
     def rollback(self) -> None:
-        self.db.active.remove(self)
+        self._close()
 
     def _must_refuse(self) -> bool:
         def changed(key: str) -> bool:

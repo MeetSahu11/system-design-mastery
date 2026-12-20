@@ -66,6 +66,30 @@ class TransactionTest(unittest.TestCase):
                 self.assertEqual((during, reader.get("a")), seen)
                 self.assertEqual(reader.scan("a"), {"a": seen[1]})
 
+    def test_finished_transactions_reject_every_operation(self) -> None:
+        for outcome in ("commit", "rollback", "conflict"):
+            db = Database({"a": 1})
+            txn = db.begin(SNAPSHOT)
+            txn.put("a", 2)
+            if outcome == "conflict":
+                other = db.begin(SNAPSHOT)
+                other.put("a", 3)
+                other.commit()
+                with self.assertRaises(Conflict):
+                    txn.commit()
+            else:
+                getattr(txn, outcome)()
+            state = db.state(), db.last_commit
+            operations = (
+                ("get", ("a",)), ("scan", ("",)), ("put", ("a", 99)),
+                ("commit", ()), ("rollback", ()),
+            )
+            for method, args in operations:
+                with self.subTest(outcome=outcome, method=method):
+                    with self.assertRaisesRegex(RuntimeError, "transaction has already finished"):
+                        getattr(txn, method)(*args)
+                    self.assertEqual((db.state(), db.last_commit, db.active), (*state, []))
+
     def test_an_unknown_level_is_refused(self) -> None:
         with self.assertRaises(ValueError):
             Database({}).begin(9)
