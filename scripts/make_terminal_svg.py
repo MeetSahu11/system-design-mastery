@@ -12,6 +12,7 @@ runs CSS but not JavaScript), and still for viewers who ask for reduced motion.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import html
 import os
 import re
@@ -30,8 +31,16 @@ TYPE_SECONDS, LINE_SECONDS, HOLD_SECONDS = 1.2, 0.12, 5.0
 
 def demo_output(chapter: Path) -> list[str]:
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-    result = subprocess.run([sys.executable, "demo.py"], cwd=chapter, capture_output=True,
-                            text=True, encoding="utf-8", env=env, timeout=120, check=True)
+    result = subprocess.run(
+        [sys.executable, "demo.py"],
+        cwd=chapter,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        timeout=120,
+        check=True,
+    )
     return result.stdout.rstrip("\n").split("\n")
 
 
@@ -43,76 +52,143 @@ def render(lines: list[str]) -> str:
     def pct(t: float) -> str:
         return f"{t / cycle * 100:.2f}%"
 
-    css = [f"text{{font-family:{FONT};font-size:{SIZE}px;white-space:pre}}",
-           ".l{opacity:0}",
-           "@media (prefers-reduced-motion:reduce){*{animation:none!important}.l{opacity:1}"
-           ".t{display:none}}"]
+    css = [
+        f"text{{font-family:{FONT};font-size:{SIZE}px;white-space:pre}}",
+        ".l{opacity:0}",
+        "@media (prefers-reduced-motion:reduce){*{animation:none!important}.l{opacity:1}"
+        ".t{display:none}}",
+    ]
     body = []
     command = "$ python demo.py"
+
     # The command "types" itself: a block the colour of the background covers it and slides
     # right one character at a time. (transform works everywhere; animating width doesn't.)
     typed = f"{len(command) * CHAR_WIDTH:.0f}px"
-    css.append(f"@keyframes type{{0%{{transform:translateX(0)}}"
-               f"{pct(TYPE_SECONDS)},100%{{transform:translateX({typed})}}}}")
+    css.append(
+        f"@keyframes type{{0%{{transform:translateX(0)}}"
+        f"{pct(TYPE_SECONDS)},100%{{transform:translateX({typed})}}}}"
+    )
     css.append(f".t{{animation:type {cycle:.2f}s steps({len(command)}) infinite}}")
     body.append(f'<text x="24" y="58" fill="{AMBER}">{command}</text>')
     body.append(f'<rect class="t" x="23" y="44" width="{typed}" height="20" fill="{INK}"/>')
+
     in_result = False
     for index, line in enumerate(lines):
-        in_result = in_result or line.startswith("RESULT")  # the conclusion, and what follows
+        in_result = in_result or line.startswith("RESULT")
         start = TYPE_SECONDS + LINE_SECONDS * index
-        css.append(f"@keyframes a{index}{{0%,{pct(start)}{{opacity:0}}"
-                   f"{pct(start + 0.05)},{pct(cycle - 0.3)}{{opacity:1}}100%{{opacity:0}}}}")
+        css.append(
+            f"@keyframes a{index}{{0%,{pct(start)}{{opacity:0}}"
+            f"{pct(start + 0.05)},{pct(cycle - 0.3)}{{opacity:1}}100%{{opacity:0}}}}"
+        )
         css.append(f".a{index}{{animation:a{index} {cycle:.2f}s linear infinite}}")
         colour = AMBER if in_result else TEXT
         y = 58 + LINE_HEIGHT * (index + 1)
-        body.append(f'<text class="l a{index}" x="24" y="{y}" fill="{colour}">'
-                    f"{html.escape(line)}</text>")
-    frame = [f'<rect width="{width}" height="{height}" rx="10" fill="{INK}" stroke="{LINE}" '
-             'stroke-width="1.5"/>',
-             f'<path d="M0,10 a10,10 0 0 1 10,-10 h{width - 20} a10,10 0 0 1 10,10 v18 '
-             f'h-{width} z" fill="{BAR}"/>',
-             f'<circle cx="18" cy="14" r="5" fill="#FF5A4E"/>'
-             f'<circle cx="36" cy="14" r="5" fill="{AMBER}"/>'
-             f'<circle cx="54" cy="14" r="5" fill="#3DD6B5"/>',
-             f'<text x="{width / 2}" y="18" fill="{MUTED}" text-anchor="middle" '
-             f'font-size="12">python demo.py</text>']
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
-            f'width="{width}" height="{height}" role="img" aria-label="Terminal running '
-            f'python demo.py">\n<style>{"".join(css)}</style>\n' + "\n".join(frame + body)
-            + "\n</svg>\n")
+        body.append(
+            f'<text class="l a{index}" x="24" y="{y}" fill="{colour}">'
+            f"{html.escape(line)}</text>"
+        )
+
+    frame = [
+        f'<rect width="{width}" height="{height}" rx="10" fill="{INK}" stroke="{LINE}" '
+        'stroke-width="1.5"/>',
+        f'<path d="M0,10 a10,10 0 0 1 10,-10 h{width - 20} a10,10 0 0 1 10,10 v18 '
+        f'h-{width} z" fill="{BAR}"/>',
+        f'<circle cx="18" cy="14" r="5" fill="#FF5A4E"/>'
+        f'<circle cx="36" cy="14" r="5" fill="{AMBER}"/>'
+        f'<circle cx="54" cy="14" r="5" fill="#3DD6B5"/>',
+        f'<text x="{width / 2}" y="18" fill="{MUTED}" text-anchor="middle" '
+        f'font-size="12">python demo.py</text>',
+    ]
+
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
+        f'width="{width}" height="{height}" role="img" aria-label="Terminal running '
+        f'python demo.py">\n<style>{"".join(css)}</style>\n'
+        + "\n".join(frame + body)
+        + "\n</svg>\n"
+    )
+
+
+def process_chapter(
+    chapter: Path,
+) -> tuple[Path, str | None, str | None]:
+    """Run one chapter demo and render its SVG, returning any error."""
+    try:
+        return chapter, render(demo_output(chapter)), None
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or error.stdout or str(error)).strip()
+        return chapter, None, f"demo exited with code {error.returncode}: {detail}"
+    except subprocess.TimeoutExpired:
+        return chapter, None, "demo timed out after 120 seconds"
+    except Exception as error:
+        return chapter, None, f"{type(error).__name__}: {error}"
 
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
+
     if args in (["-h"], ["--help"]):
         print((__doc__ or "").strip())
         return 0
+
     if args not in ([], ["--check"]):
         print("usage: python scripts/make_terminal_svg.py [--check]", file=sys.stderr)
         return 2
+
     check = args == ["--check"]
     OUT.mkdir(parents=True, exist_ok=True)
+
     stale = []
+    problems = []
+
     # Chapters at the top level, then the end-to-end designs, which record the same way.
-    folders = [p for base in (REPO, REPO / "designs") if base.is_dir()
-               for p in sorted(base.iterdir()) if p.is_dir() and re.match(r"^\d{2}-", p.name)]
-    for chapter in folders:
-        svg = render(demo_output(chapter))
-        target = OUT / f"{chapter.relative_to(REPO).as_posix()}.svg"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if check:
-            if not target.exists() or target.read_text(encoding="utf-8") != svg:
-                stale.append(target.relative_to(OUT).as_posix())
-        else:
-            target.write_text(svg, encoding="utf-8")
-            print(f"wrote {target.relative_to(REPO)}")
+    folders = [
+        p
+        for base in (REPO, REPO / "designs")
+        if base.is_dir()
+        for p in sorted(base.iterdir())
+        if p.is_dir() and re.match(r"^\d{2}-", p.name)
+    ]
+
+    # Keep the worker count conservative and leave room for other processes.
+    workers = min(4, max(1, (os.cpu_count() or 1) // 2))
+
+    # executor.map preserves input order, even when demos finish in a different order.
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for chapter, svg, error in pool.map(process_chapter, folders):
+            relative_path = chapter.relative_to(REPO).as_posix()
+            target = OUT / f"{relative_path}.svg"
+
+            if error is not None:
+                problems.append(f"{relative_path}: {error}")
+                print(f"FAIL  {relative_path}: {error}", file=sys.stderr)
+                continue
+
+            if svg is None:
+                continue
+
+            target.parent.mkdir(parents=True, exist_ok=True)
+
+            if check:
+                if not target.exists() or target.read_text(encoding="utf-8") != svg:
+                    stale.append(target.relative_to(OUT).as_posix())
+            else:
+                target.write_text(svg, encoding="utf-8")
+                print(f"wrote {target.relative_to(REPO)}")
+
     if stale:
-        print("out of date (run python scripts/make_terminal_svg.py):", ", ".join(stale))
-        return 1
-    if check:
+        print(
+            "out of date (run python scripts/make_terminal_svg.py):",
+            ", ".join(stale),
+        )
+
+    if check and not stale and not problems:
         print("all terminal SVGs match a real run")
-    return 0
+
+    if problems:
+        print(f"\n{len(problems)} demo(s) failed.")
+
+    return 1 if stale or problems else 0
 
 
 if __name__ == "__main__":
